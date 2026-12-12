@@ -1,0 +1,10 @@
+{
+  "project": "HaGeZi's DNS Blocklists",
+  "edition": "Multi LIGHT",
+  "version": "2026.1211.0745.51",
+  "commit": "f926561c795a9f3daa5ea5e4db202a1ea2840c68",
+  "path": "wildcard/light-onlydomains.txt",
+  "sha256": "00aeae7b0aff387af24c916b4fc445749a4378e4f51f146384042adc3c4b4a2d",
+  "license_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+  "source_entries": 90546
+}

@@ -1,0 +1,144 @@
+name: Publish signed DNS Shield policy
+on:
+  schedule:
+    - cron: '37 2,8,14,20 * * *'
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: production-policy
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      state: ${{ steps.build.outputs.state }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify publisher guards and read immutable baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          /usr/bin/python3 -m unittest discover -s tests -p test_phase3_publisher.py
+          /usr/bin/python3 tools/policy_archive.py previous prior publisher/online-public.pem
+      - name: Fetch pinned source blobs and validate a capacity-bounded policy
+        id: build
+        run: |
+          /usr/bin/python3 tools/policy_feed.py fetch inputs
+          args=()
+          if test -d prior; then args=(--previous prior --public-key publisher/online-public.pem); fi
+          state=$(/usr/bin/python3 tools/policy_feed.py build inputs staged "${args[@]}")
+          case "$state" in
+            new) ;;
+            current) cp prior/{database.db,manifest.json,rules.txt,LICENSE} staged/ ;;
+            *) exit 1 ;;
+          esac
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: candidate
+          path: staged/
+          retention-days: 1
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: policy-signing
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: candidate
+          path: staged
+      - name: Sign and independently verify policy
+        if: needs.build.outputs.state == 'new'
+        env:
+          DNS_SHIELD_SIGNING_KEY_PEM: ${{ secrets.DNS_SHIELD_SIGNING_KEY_PEM }}
+        run: /usr/bin/python3 tools/policy_feed.py sign staged publisher/online-public.pem
+      - name: Select release files
+        run: |
+          /usr/bin/python3 tools/policy_feed.py verify staged publisher/online-public.pem
+          mkdir release
+          cp staged/{database.db,manifest.json,rules.txt,LICENSE} release/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verified-release
+          path: release/
+          retention-days: 1
+          if-no-files-found: error
+
+  archive:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: verified-release
+          path: release
+      - name: Archive signed release and verify published asset bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 tools/policy_archive.py archive release publisher/online-public.pem
+      - name: Package direct HTTPS endpoint
+        run: tar -C release -cf "$RUNNER_TEMP/artifact.tar" database.db manifest.json rules.txt LICENSE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  deploy:
+    needs: archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+
+  verify-origin:
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: verified-release
+          path: release
+      - name: Verify device TLS roots and direct fixed-length HTTP response
+        run: |
+          for i in 1 2 3 4 5; do
+            if /usr/bin/python3 tools/policy_feed.py endpoint https://oliverc700-spec.github.io/dns-shield-publisher/database.db release/database.db; then exit 0; fi
+            sleep 10
+          done
+          exit 1
