@@ -28,10 +28,13 @@ jobs:
         run: |
           /usr/bin/python3 -m unittest discover -s tests -p test_phase3_publisher.py
           /usr/bin/python3 tools/policy_archive.py previous prior publisher/online-public.pem
-      - name: Fetch pinned source blobs and validate a capacity-bounded policy
+      - name: Fetch pinned source blobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 tools/policy_feed.py fetch inputs
+      - name: Validate a capacity-bounded policy
         id: build
         run: |
-          /usr/bin/python3 tools/policy_feed.py fetch inputs
           args=()
           if test -d prior; then args=(--previous prior --public-key publisher/online-public.pem); fi
           state=$(/usr/bin/python3 tools/policy_feed.py build inputs staged "${args[@]}")

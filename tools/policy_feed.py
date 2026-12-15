@@ -33,10 +33,17 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def request(url):
+    req = urllib.request.Request(url, headers={'User-Agent': 'DNS-Shield-policy-feed', 'Accept-Encoding': 'identity'})
+    token = os.environ.get('GH_TOKEN')
+    if token and url.startswith(GITHUB + '/'):
+        req.add_unredirected_header('Authorization', 'Bearer ' + token)
+    return req
+
+
 def get(url, limit, context=None, require_size=False):
     opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=context))
-    req = urllib.request.Request(url, headers={'User-Agent': 'DNS-Shield-policy-feed', 'Accept-Encoding': 'identity'})
-    with opener.open(req, timeout=30) as r:
+    with opener.open(request(url), timeout=30) as r:
         if r.status != 200 or r.headers.get('Content-Encoding', 'identity') != 'identity':
             raise ValueError('rejected HTTP response')
         data = r.read(limit + 1)

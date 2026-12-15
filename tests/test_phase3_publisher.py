@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from cryptography.exceptions import InvalidSignature
@@ -17,6 +18,14 @@ import policy_archive as archive
 
 class Publication(unittest.TestCase):
     now = dt.datetime(2026, 12, 12, 17, tzinfo=dt.timezone.utc)
+
+    def test_runner_authentication_is_exclusive_to_metadata(self):
+        with patch.dict(feed.os.environ, {'GH_TOKEN': 'dummy'}):
+            meta = feed.request(feed.GITHUB + '/commits/main')
+            self.assertEqual(meta.get_header('Authorization'), 'Bearer dummy')
+            self.assertNotIn('Authorization', meta.headers)
+            for url in (feed.RAW + '/revision/LICENSE', 'https://example.com/database.db'):
+                self.assertFalse(feed.request(url).has_header('Authorization'))
 
     def test_validates_freshness_count_duplicates_and_bad_domains(self):
         def source(date='12 Dec 2026 15:00 UTC', count=3, domain=b'a.example'):
