@@ -1,5 +1,6 @@
 """Fetch maintained HaGeZi inputs and build, sign or check a two-bank DNS Shield release."""
 import argparse
+from bisect import bisect_left
 import datetime as dt
 import hashlib
 import json
@@ -14,14 +15,14 @@ import urllib.request
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 import db_bundle as db
-from build_blocklist import SOURCE, read_rules
+from build_blocklist import DIRECT_SYMBOLS, GROUP, SOURCE, encode, read_rules
 from measure_capacity import keys_from_source, compact, size
 
 ROOT = Path(__file__).resolve().parents[1]
-EDITION = {'normal': 'multi', 'pro': 'pro'}
+EDITION = {'normal': 'multi', 'pro': 'pro', 'tif': 'tif'}
 G5_SHA = '9c34193e13136198fb97273c8a18fd6c4e51582f7562672cd671035275505cad'
-MINIMUM = {'normal': 150_000, 'pro': 200_000}
-MAX_SOURCE = 16 * 1024 * 1024
+MINIMUM = {'normal': 150_000, 'pro': 200_000, 'tif': 500_000}
+MAX_SOURCE = 24 * 1024 * 1024
 UTC = dt.timezone.utc
 GITHUB = 'https://api.github.com/repos/hagezi/dns-blocklists'
 RAW = 'https://raw.githubusercontent.com/hagezi/dns-blocklists'
@@ -91,6 +92,13 @@ def check_progress(current, previous):
         raise ValueError('upstream rewrote an already published timestamp')
 
 
+def check_editions(current, previous):
+    if set(previous) not in ({'normal', 'pro'}, set(EDITION)) or set(current) != set(EDITION):
+        raise ValueError('unexpected source editions')
+    for edition, prior in previous.items():
+        check_progress(current[edition], prior)
+
+
 def fit(normal, pro, limit=db.MAX_PAYLOAD):
     normal = set(normal)
     baseline = set(read_rules())
@@ -109,6 +117,70 @@ def fit(normal, pro, limit=db.MAX_PAYLOAD):
         else:
             high = n - 1
     return candidate(low)
+
+
+def expand(core, candidates, limit=db.MAX_PAYLOAD):
+    """Keep every core key and fit independent additions at restart boundaries."""
+    if not core or core != compact(sorted(core)) or not 0 < limit <= db.MAX_PAYLOAD:
+        raise ValueError('invalid core policy or bank size')
+    baseline = set(read_rules())
+    fixed_bytes = 20 + (len(baseline) + 7) // 8
+    required = set(core) - baseline
+    anchors, offsets, alphabet, names, encoded = encode(sorted(required))
+    fixed_size = 4 * (len(anchors) + len(offsets)) + len(names) + len(encoded) + len(alphabet)
+    if fixed_bytes + fixed_size > limit:
+        raise ValueError('core policy exceeds bank')
+    eligible = set()
+    for key in compact(sorted(candidates)):
+        i = bisect_left(core, key)
+        if i and key.startswith(core[i-1]):
+            continue
+        if i < len(core) and core[i].startswith(key):
+            continue
+        eligible.add(key)
+    # Re-enable eligible factory rules directly in the existing removal bitmap.
+    keep = set(core) | (eligible & baseline)
+    optional = eligible - baseline
+    if fixed_bytes + size(sorted(required | optional)) <= limit:
+        return sorted(keep | optional)
+
+    # The production encoder recomputes the most frequent direct symbols, so
+    # this fixed alphabet yields a conservative upper bound on actual cost.
+    letters = set(b'\0')
+    for key in required:
+        letters.update(key)
+    for key in optional:
+        letters.update(key)
+    budget = limit - fixed_bytes - len(letters)
+    if budget <= 0:
+        return sorted(keep)
+    rows = [str(budget).encode(), alphabet[:DIRECT_SYMBOLS]]
+    gap = 0
+    for key in sorted(required | optional):
+        if key in required:
+            rows.append(b'=' + key)
+            gap = 0
+        elif gap < GROUP:
+            rows.append(b'+' + key)
+            gap += 1
+    with tempfile.TemporaryDirectory() as temp:
+        exe = str(Path(temp) / 'pack')
+        subprocess.run(['c++', '-std=c++17', '-O3', str(ROOT/'tools/pack_rules.cpp'),
+                        '-o', exe], check=True)
+        extra = set(subprocess.check_output([exe], input=b'\n'.join(rows) + b'\n',
+                                            timeout=180).splitlines())
+    result = sorted(keep | extra)
+    if not extra <= optional or compact(result) != result or len(db.payload(result)) > limit:
+        raise ValueError('expanded policy failed source, coverage or size checks')
+    return result
+
+
+def policy_generation(modified):
+    # Minute-granularity source time leaves separate versions for the original
+    # publisher (0), offline expansion (1) and scheduled expansion (2).
+    if modified % 60:
+        raise ValueError('unexpected source timestamp precision')
+    return modified + 2
 
 
 def make_header(generation, payload):
@@ -171,13 +243,13 @@ def build(directory, out, previous=None, key=None, now=None):
     policy, sources = {}, {}
     for edition in EDITION:
         policy[edition], sources[edition] = source(directory / edition, now, MINIMUM[edition])
-    generation = max(m['modified'] for m in sources.values())
+    generation = policy_generation(max(m['modified'] for m in sources.values()))
     old = None
     if previous:
         old = check_assets(previous, key)
-        for edition in EDITION:
-            check_progress(sources[edition], old['sources'][edition])
-    rules = fit(policy['normal'], policy['pro'])
+        check_editions(sources, old['sources'])
+    core = fit(policy['normal'], policy['pro'])
+    rules = expand(core, policy['pro'] + policy['tif'])
     payload = db.payload(rules)
     header = make_header(generation, payload)
     digest = hashlib.sha256(payload).hexdigest()

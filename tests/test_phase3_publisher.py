@@ -46,6 +46,40 @@ class Publication(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'mandatory Normal'):
             feed.fit([b'a.b.'], [], 1)
 
+    def test_expand_by_realigning_expensive_restart_without_losing_rules(self):
+        # Inserting one short key moves a long, highly compressible sibling
+        # off the 32-key restart. Even a completely full bank can grow.
+        prefix = b'tset.' + b'a' * 55 + b'.'
+        core = [b'tset.0%03d.' % i for i in range(31)] + [prefix + b'1.', prefix + b'2.']
+        candidate = b'tset.0000a.'
+        limit = len(db_bundle.payload(core))
+        # The oversized candidate forces the constrained path.
+        oversized = b'tset.z.' + b'z' * 63 + b'.' + b'z' * 63 + b'.'
+        fitted = feed.expand(core, [candidate, oversized], limit)
+        self.assertEqual(fitted, sorted(core + [candidate]))
+        self.assertLessEqual(len(db_bundle.payload(fitted)), limit)
+
+    def test_expansion_omits_redundant_rules_and_honors_byte_limit(self):
+        core = [b'tset.a.b.', b'tset.c.']
+        extras = [b'tset.a.', b'tset.c.d.', b'tset.c.', b'tset.e.', b'tset.e.']
+        self.assertEqual(feed.expand(core, extras), sorted(core + [b'tset.e.']))
+        self.assertEqual(feed.expand(core, extras, len(db_bundle.payload(core))), core)
+
+    def test_packing_revision_is_stable_and_precedes_next_minute(self):
+        self.assertEqual(feed.policy_generation(1797247800), 1797247802)
+        self.assertLess(feed.policy_generation(1797247800), 1797247860)
+        with self.assertRaises(ValueError):
+            feed.policy_generation(1797247801)
+
+    def test_source_transition_checks_every_existing_edition(self):
+        old = {name: {'modified': 100, 'sha256': 'a'} for name in ('normal', 'pro')}
+        new = dict(old, tif={'modified': 110, 'sha256': 'b'})
+        feed.check_editions(new, old)
+        with self.assertRaises(ValueError):
+            feed.check_editions(old, new)
+        with self.assertRaises(ValueError):
+            feed.check_editions(dict(new, tif={'modified': 80, 'sha256': 'a'}), new)
+
     def test_signs_exact_format_with_ephemeral_key(self):
         key = ec.generate_private_key(ec.SECP256R1())
         header = feed.make_header(6, b'prepared payload')
