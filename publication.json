@@ -1,26 +1,26 @@
 {
   "checked_month_utc": "2026-12",
-  "generation": 1797433382,
-  "payload_bytes": 978938,
-  "payload_sha256": "30d38861bf0ac0bb5eabca0ff6740f26af228b30071abe5cd581d589c485e5d9",
-  "rules": 198961,
-  "rules_sha256": "648dbe053b315f27683ef89ec07ac25504b75bc2b07ce78d06d230bdcf87c3df",
-  "source_commit": "e0adbce32f50e8d125d4d06b3741cf335dc350c9",
+  "generation": 1797462182,
+  "payload_bytes": 978916,
+  "payload_sha256": "3d00ca4f1b115bd9ec8c1178db81053c732af77a8e9a4d03aa9b2e40a2a43db2",
+  "rules": 198930,
+  "rules_sha256": "5f3842f977d8d26bf1f13b1a5c88f4cf9e04e10bc5b49864037d2154dbfdf3db",
+  "source_commit": "36991aaafafda12193484ecb94bd3c4bdc607ce8",
   "sources": {
     "normal": {
-      "modified": 1797433320,
-      "raw_entries": 177458,
-      "sha256": "bae15bef95eacdf52120f03100b73b9c14a6556d3486a5a9c037d88798ccd4b1"
+      "modified": 1797462060,
+      "raw_entries": 177521,
+      "sha256": "c8a488c9751eca879bd0bd58e4e32f9a0cfd9c3090a68b1c5c416411d155f51f"
     },
     "pro": {
-      "modified": 1797433380,
-      "raw_entries": 236632,
-      "sha256": "a01ded3d601e50a8898489dabc86ea37700639c32cb492efcaf1c2613a478aa8"
+      "modified": 1797462180,
+      "raw_entries": 236814,
+      "sha256": "4a58ac6e785cee1fdba4c080e57c34206d035604dec1e37552a5c5992c9cdd55"
     },
     "tif": {
-      "modified": 1797432720,
-      "raw_entries": 831899,
-      "sha256": "35cf29b63f02f7ff99bfb2bbe48324ea6f85842f21d3e3279403e5ea86a2960e"
+      "modified": 1797461520,
+      "raw_entries": 834537,
+      "sha256": "6d3be92a62f37fb1750d62290c702a8d9970758b23f861765a7f80a08c448f2f"
     }
   }
 }
